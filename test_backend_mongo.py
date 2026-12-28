@@ -2,21 +2,33 @@
 Direct Logic Verification Suite for FixNow MongoDB + FastAPI Backend
 """
 import sys
+import backend.main as bm
+from fastapi import HTTPException
 from backend.main import (
     CustomerRegisterModel,
     ProviderRegisterModel,
+    LoginModel,
+    OtpSendModel,
+    OtpLoginVerifyModel,
+    PasswordResetModel,
+    DirectEmailLoginModel,
     BookingCreateModel,
     StatusUpdateModel,
     ApplianceModel,
     register_customer,
     register_provider,
+    login,
+    send_auth_otp,
+    verify_otp_login,
+    reset_password_with_otp,
+    direct_email_login,
     get_nearby_providers,
     create_booking,
     get_bookings,
     update_booking_status,
     add_household_appliance,
     get_household_appliances,
-    root
+    health_check
 )
 
 def test_backend_logic():
@@ -25,7 +37,7 @@ def test_backend_logic():
     print("=================================================================\n")
     
     # 1. Health check
-    status = root()
+    status = health_check()
     print("  [+] Health endpoint online:", status["database"])
     
     # 2. Register customer
@@ -127,6 +139,61 @@ def test_backend_logic():
     appliances = apps_res["appliances"]
     assert len(appliances) >= 1
     print(f"  [+] Retrieved {len(appliances)} appliance(s) from Digital Twin.")
+
+    # 10. Direct Email Login after 1st login (Device Trust Token)
+    dev_token = cust_res.get("deviceToken")
+    assert dev_token and len(dev_token) > 10
+    direct_res = direct_email_login(DirectEmailLoginModel(
+        email="kavitha.reddy@example.com",
+        device_token=dev_token,
+        role="customer"
+    ))
+    assert direct_res["success"] is True
+    try:
+        direct_email_login(DirectEmailLoginModel(
+            email="kavitha.reddy@example.com",
+            device_token="wrong-token",
+            role="customer"
+        ))
+        assert False, "Expected HTTPException for untrusted device token"
+    except HTTPException as exc:
+        assert exc.status_code == 401
+    print("  [+] Direct Email Login verified (valid device token accepted, unknown device rejected).")
+
+    # 11. Honest 503 check when SMTP/SMS env vars are not configured
+    try:
+        send_auth_otp(OtpSendModel(identifier="kavitha.reddy@example.com", channel="email", purpose="reset_password"))
+        assert False, "Expected HTTPException 503 when SMTP not configured"
+    except HTTPException as exc:
+        assert exc.status_code == 503
+    print("  [+] OTP endpoint honestly reports missing SMTP/SMS server configuration.")
+
+    # 12. Full Email OTP Password Reset & Email OTP Login lifecycle (mocked SMTP transport)
+    captured_otps = []
+    orig_sender = bm._send_email_otp
+    bm._send_email_otp = lambda recipient, code, purpose: (captured_otps.append((recipient, code, purpose)) or {"sent": True, "configured": True})
+    try:
+        otp_send_res = send_auth_otp(OtpSendModel(identifier="kavitha.reddy@example.com", channel="email", purpose="reset_password", role="customer"))
+        assert otp_send_res["success"] is True
+        reset_code = captured_otps[-1][1]
+        reset_res = reset_password_with_otp(PasswordResetModel(
+            identifier="kavitha.reddy@example.com",
+            otp=reset_code,
+            new_password="NewPass@2026",
+            confirm_password="NewPass@2026",
+            role="customer"
+        ))
+        assert reset_res["success"] is True
+        new_login = login(LoginModel(email_or_mobile="kavitha.reddy@example.com", password="NewPass@2026", role="customer"))
+        assert new_login["success"] is True
+
+        send_auth_otp(OtpSendModel(identifier="kavitha.reddy@example.com", channel="email", purpose="email_login", role="customer"))
+        login_code = captured_otps[-1][1]
+        otp_login_res = verify_otp_login(OtpLoginVerifyModel(email="kavitha.reddy@example.com", otp=login_code, role="customer"))
+        assert otp_login_res["success"] is True and otp_login_res.get("deviceToken")
+    finally:
+        bm._send_email_otp = orig_sender
+    print("  [+] Email OTP password reset and passwordless Email OTP login verified 100%.")
     
     print("\n=================================================================")
     print(" ALL BACKEND API & MONGODB ENDPOINT LOGIC VERIFIED 100%!")

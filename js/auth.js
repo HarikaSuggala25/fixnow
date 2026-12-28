@@ -21,9 +21,20 @@
 
   const USERS_STORAGE_KEY = 'fixnow_users';
   const CURRENT_USER_KEY = 'fixnow_current_user';
+  const TRUSTED_EMAILS_KEY = 'fixnow_trusted_emails';
+  const PURGE_MARKER_KEY = 'fixnow_accounts_purged_v2';
 
-  // Initialize user storage without fake/default accounts
+  // Initialize user storage without fake/default accounts, and purge legacy saved accounts once
   function initDefaultAccounts() {
+    try {
+      if (localStorage.getItem(PURGE_MARKER_KEY) !== 'true') {
+        localStorage.removeItem(USERS_STORAGE_KEY);
+        localStorage.removeItem(CURRENT_USER_KEY);
+        localStorage.removeItem(TRUSTED_EMAILS_KEY);
+        localStorage.setItem(PURGE_MARKER_KEY, 'true');
+      }
+    } catch (e) {}
+
     const existing = localStorage.getItem(USERS_STORAGE_KEY);
     if (!existing) {
       localStorage.setItem(USERS_STORAGE_KEY, JSON.stringify([]));
@@ -114,14 +125,144 @@
       };
     }
 
-    // Set active session
+    // Set active session & remember verified email for direct login after 1st login
     setCurrentUser(matched);
+    markTrustedEmail(matched);
 
     return {
       success: true,
       user: matched,
       redirectUrl: matched.role === 'provider' ? 'provider-dashboard.html' : 'index.html'
     };
+  }
+
+  /**
+   * Trusted Email Store: Enables direct login with email after 1st verified login on this device
+   */
+  function getAllTrustedMap() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(TRUSTED_EMAILS_KEY) || '{}');
+      return (raw && typeof raw === 'object' && !Array.isArray(raw)) ? raw : {};
+    } catch (e) {
+      return {};
+    }
+  }
+
+  function markTrustedEmail(user, deviceToken) {
+    if (!user || !user.email) return;
+    try {
+      const map = getAllTrustedMap();
+      const cleanEmail = String(user.email).trim().toLowerCase();
+      const role = user.role || 'customer';
+      const key = `${cleanEmail}|${role}`;
+      const existing = map[key] || {};
+      map[key] = {
+        email: cleanEmail,
+        role: role,
+        fullName: user.fullName || cleanEmail,
+        deviceToken: deviceToken || existing.deviceToken || ('local-' + Date.now()),
+        verifiedAt: new Date().toISOString()
+      };
+      localStorage.setItem(TRUSTED_EMAILS_KEY, JSON.stringify(map));
+    } catch (e) {}
+  }
+
+  function getTrustedEmails(role) {
+    const map = getAllTrustedMap();
+    return Object.values(map).filter(item => !role || item.role === role);
+  }
+
+  function getTrustedEntry(email, role) {
+    if (!email) return null;
+    const cleanEmail = String(email).trim().toLowerCase();
+    const map = getAllTrustedMap();
+    if (role) {
+      return map[`${cleanEmail}|${role}`] || null;
+    }
+    return map[`${cleanEmail}|customer`] || map[`${cleanEmail}|provider`] || null;
+  }
+
+  function syncRemoteUserSession(user, deviceToken) {
+    if (!user) return;
+    const users = getUsers();
+    const cleanEmail = String(user.email || '').trim().toLowerCase();
+    const idx = users.findIndex(u =>
+      u.id === user.id || (cleanEmail && String(u.email || '').trim().toLowerCase() === cleanEmail && u.role === user.role)
+    );
+    if (idx === -1) {
+      users.push(user);
+    } else {
+      users[idx] = { ...users[idx], ...user };
+    }
+    localStorage.setItem(USERS_STORAGE_KEY, JSON.stringify(users));
+    setCurrentUser(user);
+    markTrustedEmail(user, deviceToken);
+  }
+
+  function directEmailLoginLocal(email, requiredRole) {
+    const cleanEmail = String(email || '').trim().toLowerCase();
+    if (!cleanEmail) {
+      return { success: false, message: 'Please enter your registered email address.' };
+    }
+    const trusted = getTrustedEntry(cleanEmail, requiredRole);
+    if (!trusted) {
+      return {
+        success: false,
+        needsOtp: true,
+        message: '1st-time verification required on this device. Please verify using Email OTP or your password.'
+      };
+    }
+
+    const users = getUsers();
+    const matched = users.find(u =>
+      String(u.email || '').trim().toLowerCase() === cleanEmail &&
+      (!requiredRole || u.role === requiredRole)
+    );
+    if (!matched) {
+      return {
+        success: false,
+        needsOtp: true,
+        message: 'Account not found locally. Verify using Email OTP or Password.'
+      };
+    }
+
+    setCurrentUser(matched);
+    markTrustedEmail(matched, trusted.deviceToken);
+    return {
+      success: true,
+      user: matched,
+      redirectUrl: matched.role === 'provider' ? 'provider-dashboard.html' : 'index.html'
+    };
+  }
+
+  function resetLocalPassword(identifier, newPassword, confirmPassword, requiredRole) {
+    const check = validatePassword(newPassword, confirmPassword);
+    if (!check.isValid) {
+      return { success: false, message: check.errors[0] || 'Password does not meet security rules.' };
+    }
+    const cleanId = String(identifier || '').trim().toLowerCase();
+    const cleanMob = cleanId.replace(/\D/g, '');
+    const users = getUsers();
+    const idx = users.findIndex(u =>
+      ((u.email && u.email.toLowerCase() === cleanId) || (cleanMob && u.mobile && u.mobile.replace(/\D/g, '') === cleanMob)) &&
+      (!requiredRole || u.role === requiredRole)
+    );
+    if (idx !== -1) {
+      users[idx].password = newPassword;
+      localStorage.setItem(USERS_STORAGE_KEY, JSON.stringify(users));
+      return { success: true };
+    }
+    return { success: false, message: 'Local account record not found.' };
+  }
+
+  function clearAllLocalAccounts() {
+    try {
+      localStorage.setItem(USERS_STORAGE_KEY, JSON.stringify([]));
+      localStorage.removeItem(CURRENT_USER_KEY);
+      localStorage.removeItem(TRUSTED_EMAILS_KEY);
+      localStorage.setItem(PURGE_MARKER_KEY, 'true');
+    } catch (e) {}
+    return { success: true };
   }
 
   /**
@@ -235,8 +376,9 @@
       } catch (e) {}
     }
 
-    // Automatically log in after registration
+    // Automatically log in after registration & remember email for future direct login
     setCurrentUser(newUser);
+    markTrustedEmail(newUser);
 
     return {
       success: true,
@@ -340,6 +482,13 @@
     validatePassword: validatePassword,
     updateProviderProfile: updateProviderProfile,
     updateCustomerProfile: updateCustomerProfile,
-    requireProviderAuth: requireProviderAuth
+    requireProviderAuth: requireProviderAuth,
+    markTrustedEmail: markTrustedEmail,
+    getTrustedEmails: getTrustedEmails,
+    getTrustedEntry: getTrustedEntry,
+    syncRemoteUserSession: syncRemoteUserSession,
+    directEmailLoginLocal: directEmailLoginLocal,
+    resetLocalPassword: resetLocalPassword,
+    clearAllLocalAccounts: clearAllLocalAccounts
   };
 })();

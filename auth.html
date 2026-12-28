@@ -133,6 +133,12 @@
           </button>
         </div>
       </div>
+
+      <div style="text-align: center; margin-top: 22px;">
+        <button type="button" class="btn btn-secondary btn-sm" onclick="window.FixNowAuthUI.clearSavedAccounts()" style="font-size: 0.84rem; color: #64748b;">
+          🧹 Clear Saved Accounts on This Device (Register Fresh)
+        </button>
+      </div>
     </div>
 
     <!-- STEP 2: Customer Login / Signup View -->
@@ -158,35 +164,78 @@
 
         <!-- Customer Login Form -->
         <form id="customerLoginForm">
-          <div class="form-group" style="margin-bottom: 16px;">
-            <label class="form-label" for="custLoginIdent">Email or Mobile Number</label>
-            <div class="input-with-icon">
-              <span class="input-icon">👤</span>
-              <input type="text" id="custLoginIdent" class="form-control" placeholder="Enter registered email or mobile" required>
+          <!-- Recognized Email Quick Direct Login (shown after 1st login) -->
+          <div id="custTrustedEmailBox" style="display: none; background: #f0fdf4; border: 1.5px solid #86efac; border-radius: 12px; padding: 14px; margin-bottom: 16px;">
+            <div style="font-size: 0.84rem; font-weight: 700; color: #166534; margin-bottom: 8px;">
+              ⚡ Direct Login with Email (Verified after 1st Login)
             </div>
+            <div id="custTrustedEmailList" style="display: flex; flex-direction: column; gap: 8px;"></div>
           </div>
 
-          <div class="form-group" style="margin-bottom: 16px;">
-            <label class="form-label" for="custLoginPass">Password</label>
-            <div class="input-with-icon">
-              <span class="input-icon">🔒</span>
-              <input type="password" id="custLoginPass" class="form-control" placeholder="Enter your password" required>
+          <!-- Login Method Switch: Password vs Direct Email -->
+          <div style="display: flex; gap: 8px; margin-bottom: 16px; background: #f1f5f9; padding: 4px; border-radius: 10px;">
+            <button type="button" class="btn btn-sm btn-primary" id="btnCustModePassword" onclick="window.FixNowAuthUI.setLoginMode('customer', 'password')" style="flex: 1;">
+              🔑 Password Login
+            </button>
+            <button type="button" class="btn btn-sm btn-secondary" id="btnCustModeEmail" onclick="window.FixNowAuthUI.setLoginMode('customer', 'email')" style="flex: 1; border: none; background: transparent;">
+              📧 Direct Email Login
+            </button>
+          </div>
+
+          <div id="custPasswordModeFields">
+            <div class="form-group" style="margin-bottom: 16px;">
+              <label class="form-label" for="custLoginIdent">Email or Mobile Number</label>
+              <div class="input-with-icon">
+                <span class="input-icon">👤</span>
+                <input type="text" id="custLoginIdent" class="form-control" placeholder="Enter registered email or mobile" required>
+              </div>
             </div>
+
+            <div class="form-group" style="margin-bottom: 16px;">
+              <label class="form-label" for="custLoginPass">Password</label>
+              <div class="input-with-icon">
+                <span class="input-icon">🔒</span>
+                <input type="password" id="custLoginPass" class="form-control" placeholder="Enter your password" required>
+              </div>
+            </div>
+
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 22px; font-size: 0.9rem;">
+              <label style="display: flex; align-items: center; gap: 8px; cursor: pointer;">
+                <input type="checkbox" id="custRememberMe" checked>
+                <span>Remember me for direct email login</span>
+              </label>
+              <a href="#!" onclick="window.FixNowAuthUI.openForgotPasswordModal('customer')" style="color: var(--primary); font-weight: 600;">
+                Forgot Password?
+              </a>
+            </div>
+
+            <button type="submit" class="btn btn-primary btn-lg" style="width: 100%;">
+              Login to Customer Account
+            </button>
           </div>
 
-          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 22px; font-size: 0.9rem;">
-            <label style="display: flex; align-items: center; gap: 8px; cursor: pointer;">
-              <input type="checkbox" id="custRememberMe" checked>
-              <span>Remember me</span>
-            </label>
-            <a href="#!" onclick="window.FixNow.showToast('Password reset link sent to registered mobile/email.', 'info')" style="color: var(--primary); font-weight: 600;">
-              Forgot Password?
-            </a>
-          </div>
+          <!-- Direct Email / Email OTP Login Mode -->
+          <div id="custDirectEmailFields" style="display: none;">
+            <div class="form-group" style="margin-bottom: 14px;">
+              <label class="form-label" for="custDirectEmailInput">Registered Email Address</label>
+              <div class="input-with-icon">
+                <span class="input-icon">📧</span>
+                <input type="email" id="custDirectEmailInput" class="form-control" placeholder="Enter your registered email">
+              </div>
+              <small style="color: var(--text-muted); font-size: 0.8rem; margin-top: 4px; display: block;">
+                Already logged in once on this device? Signs you in directly. On a new device, we email a 6-digit OTP code.
+              </small>
+            </div>
 
-          <button type="submit" class="btn btn-primary btn-lg" style="width: 100%;">
-            Login to Customer Account
-          </button>
+            <div id="custEmailOtpGroup" style="display: none; margin-bottom: 14px;">
+              <label class="form-label" for="custEmailOtpCode">6-Digit Email Verification Code</label>
+              <input type="text" id="custEmailOtpCode" class="form-control" maxlength="6" placeholder="Enter 6-digit OTP from your email">
+            </div>
+
+            <button type="button" id="btnCustDirectEmailSubmit" class="btn btn-primary btn-lg" style="width: 100%;" onclick="window.FixNowAuthUI.handleDirectEmailLogin('customer')">
+              Continue Directly with Email &rarr;
+            </button>
+          </div>
         </form>
 
         <!-- Customer Signup Form -->
@@ -338,35 +387,78 @@
 
         <!-- Provider Login Form -->
         <form id="providerLoginForm">
-          <div class="form-group" style="margin-bottom: 16px;">
-            <label class="form-label" for="provLoginIdent">Provider Email or Mobile</label>
-            <div class="input-with-icon">
-              <span class="input-icon">🔧</span>
-              <input type="text" id="provLoginIdent" class="form-control" placeholder="Enter provider registered email or mobile" required>
+          <!-- Recognized Email Quick Direct Login (shown after 1st login) -->
+          <div id="provTrustedEmailBox" style="display: none; background: #f0fdf4; border: 1.5px solid #86efac; border-radius: 12px; padding: 14px; margin-bottom: 16px;">
+            <div style="font-size: 0.84rem; font-weight: 700; color: #166534; margin-bottom: 8px;">
+              ⚡ Direct Login with Email (Verified after 1st Login)
             </div>
+            <div id="provTrustedEmailList" style="display: flex; flex-direction: column; gap: 8px;"></div>
           </div>
 
-          <div class="form-group" style="margin-bottom: 16px;">
-            <label class="form-label" for="provLoginPass">Password</label>
-            <div class="input-with-icon">
-              <span class="input-icon">🔒</span>
-              <input type="password" id="provLoginPass" class="form-control" placeholder="Enter provider password" required>
+          <!-- Login Method Switch: Password vs Direct Email -->
+          <div style="display: flex; gap: 8px; margin-bottom: 16px; background: #f1f5f9; padding: 4px; border-radius: 10px;">
+            <button type="button" class="btn btn-sm btn-primary" id="btnProvModePassword" onclick="window.FixNowAuthUI.setLoginMode('provider', 'password')" style="flex: 1;">
+              🔑 Password Login
+            </button>
+            <button type="button" class="btn btn-sm btn-secondary" id="btnProvModeEmail" onclick="window.FixNowAuthUI.setLoginMode('provider', 'email')" style="flex: 1; border: none; background: transparent;">
+              📧 Direct Email Login
+            </button>
+          </div>
+
+          <div id="provPasswordModeFields">
+            <div class="form-group" style="margin-bottom: 16px;">
+              <label class="form-label" for="provLoginIdent">Provider Email or Mobile</label>
+              <div class="input-with-icon">
+                <span class="input-icon">🔧</span>
+                <input type="text" id="provLoginIdent" class="form-control" placeholder="Enter provider registered email or mobile" required>
+              </div>
             </div>
+
+            <div class="form-group" style="margin-bottom: 16px;">
+              <label class="form-label" for="provLoginPass">Password</label>
+              <div class="input-with-icon">
+                <span class="input-icon">🔒</span>
+                <input type="password" id="provLoginPass" class="form-control" placeholder="Enter provider password" required>
+              </div>
+            </div>
+
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 22px; font-size: 0.9rem;">
+              <label style="display: flex; align-items: center; gap: 8px; cursor: pointer;">
+                <input type="checkbox" id="provRememberMe" checked>
+                <span>Remember me for direct email login</span>
+              </label>
+              <a href="#!" onclick="window.FixNowAuthUI.openForgotPasswordModal('provider')" style="color: var(--primary); font-weight: 600;">
+                Forgot Password?
+              </a>
+            </div>
+
+            <button type="submit" class="btn btn-primary btn-lg" style="width: 100%;">
+              Login to Provider Dashboard &rarr;
+            </button>
           </div>
 
-          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 22px; font-size: 0.9rem;">
-            <label style="display: flex; align-items: center; gap: 8px; cursor: pointer;">
-              <input type="checkbox" id="provRememberMe" checked>
-              <span>Remember me</span>
-            </label>
-            <a href="#!" onclick="window.FixNow.showToast('Provider password recovery link sent via SMS.', 'info')" style="color: var(--primary); font-weight: 600;">
-              Forgot Password?
-            </a>
-          </div>
+          <!-- Direct Email / Email OTP Login Mode -->
+          <div id="provDirectEmailFields" style="display: none;">
+            <div class="form-group" style="margin-bottom: 14px;">
+              <label class="form-label" for="provDirectEmailInput">Registered Provider Email</label>
+              <div class="input-with-icon">
+                <span class="input-icon">📧</span>
+                <input type="email" id="provDirectEmailInput" class="form-control" placeholder="Enter your registered provider email">
+              </div>
+              <small style="color: var(--text-muted); font-size: 0.8rem; margin-top: 4px; display: block;">
+                Already logged in once on this device? Signs you in directly. On a new device, we email a 6-digit OTP code.
+              </small>
+            </div>
 
-          <button type="submit" class="btn btn-primary btn-lg" style="width: 100%;">
-            Login to Provider Dashboard &rarr;
-          </button>
+            <div id="provEmailOtpGroup" style="display: none; margin-bottom: 14px;">
+              <label class="form-label" for="provEmailOtpCode">6-Digit Email Verification Code</label>
+              <input type="text" id="provEmailOtpCode" class="form-control" maxlength="6" placeholder="Enter 6-digit OTP from your email">
+            </div>
+
+            <button type="button" id="btnProvDirectEmailSubmit" class="btn btn-primary btn-lg" style="width: 100%;" onclick="window.FixNowAuthUI.handleDirectEmailLogin('provider')">
+              Continue Directly with Email &rarr;
+            </button>
+          </div>
         </form>
 
         <!-- Provider Signup Form -->
@@ -574,6 +666,61 @@
       </div>
     </div>
 
+    <!-- Forgot Password Real Email / SMS OTP Modal -->
+    <div id="forgotPasswordModal" style="display: none; position: fixed; inset: 0; background: rgba(15,23,42,0.7); backdrop-filter: blur(4px); z-index: 10001; align-items: center; justify-content: center; padding: 16px;">
+      <div style="background: white; border-radius: 16px; padding: 26px; max-width: 480px; width: 100%; box-shadow: var(--shadow-lg); border: 1px solid var(--border-color); max-height: 92vh; overflow-y: auto;">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;">
+          <div>
+            <h3 style="margin: 0; font-size: 1.25rem; color: var(--secondary);">🔐 Reset Password via OTP</h3>
+            <span id="forgotRoleLabel" style="font-size: 0.82rem; color: var(--primary); font-weight: 600;">Customer Account Recovery</span>
+          </div>
+          <button type="button" onclick="window.FixNowAuthUI.closeForgotPasswordModal()" style="background: none; border: none; font-size: 1.6rem; cursor: pointer; color: var(--text-muted); line-height: 1;">&times;</button>
+        </div>
+
+        <p style="font-size: 0.88rem; color: var(--text-muted); margin-bottom: 14px; line-height: 1.45;">
+          Choose whether to receive your 6-digit verification code via real Email or SMS, then set a new password.
+        </p>
+
+        <div style="display: flex; gap: 8px; margin-bottom: 14px;">
+          <button type="button" class="btn btn-primary btn-sm" id="btnForgotChanEmail" onclick="window.FixNowAuthUI.setForgotChannel('email')" style="flex: 1;">
+            📧 Email OTP
+          </button>
+          <button type="button" class="btn btn-secondary btn-sm" id="btnForgotChanSms" onclick="window.FixNowAuthUI.setForgotChannel('sms')" style="flex: 1;">
+            📱 SMS OTP
+          </button>
+        </div>
+
+        <div class="form-group" style="margin-bottom: 12px;">
+          <label class="form-label" for="forgotIdentInput">Registered Email or 10-Digit Mobile</label>
+          <input type="text" id="forgotIdentInput" class="form-control" placeholder="e.g. name@example.com or 9876543210">
+        </div>
+
+        <div id="forgotStatusBanner" style="display: none; border-radius: 10px; padding: 10px 12px; font-size: 0.86rem; margin-bottom: 12px; line-height: 1.4;"></div>
+
+        <button type="button" id="btnSendForgotOtp" class="btn btn-primary" style="width: 100%; margin-bottom: 14px;" onclick="window.FixNowAuthUI.sendForgotOtp()">
+          Send 6-Digit Verification Code
+        </button>
+
+        <div id="forgotResetStep2" style="display: none; border-top: 1px solid var(--border-color); padding-top: 14px;">
+          <div class="form-group" style="margin-bottom: 12px;">
+            <label class="form-label" for="forgotOtpInput">Enter 6-Digit OTP Code</label>
+            <input type="text" id="forgotOtpInput" class="form-control" maxlength="6" placeholder="e.g. 482910">
+          </div>
+          <div class="form-group" style="margin-bottom: 12px;">
+            <label class="form-label" for="forgotNewPass">New Password (8+ chars, A-Z, a-z, 0-9, symbol)</label>
+            <input type="password" id="forgotNewPass" class="form-control" placeholder="Enter new strong password" minlength="8">
+          </div>
+          <div class="form-group" style="margin-bottom: 16px;">
+            <label class="form-label" for="forgotNewPassConfirm">Confirm New Password</label>
+            <input type="password" id="forgotNewPassConfirm" class="form-control" placeholder="Re-enter new password" minlength="8">
+          </div>
+          <button type="button" id="btnConfirmForgotReset" class="btn btn-primary" style="width: 100%;" onclick="window.FixNowAuthUI.confirmForgotReset()">
+            Verify OTP &amp; Update Password
+          </button>
+        </div>
+      </div>
+    </div>
+
   </main>
 
   <!-- Footer -->
@@ -604,6 +751,297 @@
       const customerAuthView = document.getElementById('customerAuthView');
       const providerAuthView = document.getElementById('providerAuthView');
 
+      let forgotRole = 'customer';
+      let forgotChannel = 'email';
+      const emailOtpSentState = { customer: false, provider: false };
+
+      function renderTrustedEmails(role) {
+        if (!window.FixNowAuth || typeof window.FixNowAuth.getTrustedEmails !== 'function') return;
+        const prefix = role === 'customer' ? 'cust' : 'prov';
+        const box = document.getElementById(`${prefix}TrustedEmailBox`);
+        const list = document.getElementById(`${prefix}TrustedEmailList`);
+        if (!box || !list) return;
+
+        const trusted = window.FixNowAuth.getTrustedEmails(role);
+        if (!trusted || trusted.length === 0) {
+          box.style.display = 'none';
+          list.innerHTML = '';
+          return;
+        }
+
+        box.style.display = 'block';
+        list.innerHTML = '';
+        trusted.forEach(entry => {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'btn btn-secondary btn-sm';
+          btn.style.cssText = 'text-align: left; display: flex; justify-content: space-between; align-items: center; background: white; border-color: #22c55e; color: #14532d;';
+          btn.innerHTML = `<span>📧 Continue directly as <strong>${entry.email}</strong></span><span>&rarr;</span>`;
+          btn.addEventListener('click', () => quickDirectEmailSignIn(entry.email, role));
+          list.appendChild(btn);
+        });
+      }
+
+      async function quickDirectEmailSignIn(email, role) {
+        const trusted = window.FixNowAuth.getTrustedEntry(email, role);
+        if (window.FixNowAPI && typeof window.FixNowAPI.directEmailLogin === 'function' && trusted && trusted.deviceToken) {
+          const apiRes = await window.FixNowAPI.directEmailLogin(email, trusted.deviceToken, role);
+          if (apiRes && apiRes.success) {
+            window.FixNowAuth.syncRemoteUserSession(apiRes.user, trusted.deviceToken);
+            window.FixNow.showToast(`Signed in directly as ${apiRes.user.fullName}!`, 'success');
+            setTimeout(() => { window.location.href = apiRes.redirectUrl; }, 450);
+            return;
+          }
+        }
+
+        const localRes = window.FixNowAuth.directEmailLoginLocal(email, role);
+        if (localRes.success) {
+          window.FixNow.showToast(`Signed in directly as ${localRes.user.fullName}!`, 'success');
+          setTimeout(() => { window.location.href = localRes.redirectUrl; }, 450);
+        } else {
+          window.FixNow.showToast(localRes.message || 'Verification needed on this device.', 'warning');
+          setLoginMode(role, 'email');
+          const prefix = role === 'customer' ? 'cust' : 'prov';
+          const emailInput = document.getElementById(`${prefix}DirectEmailInput`);
+          if (emailInput) emailInput.value = email;
+        }
+      }
+
+      function setLoginMode(role, mode) {
+        const prefix = role === 'customer' ? 'cust' : 'prov';
+        const passFields = document.getElementById(`${prefix}PasswordModeFields`);
+        const emailFields = document.getElementById(`${prefix}DirectEmailFields`);
+        const btnPass = document.getElementById(`btn${role === 'customer' ? 'Cust' : 'Prov'}ModePassword`);
+        const btnEmail = document.getElementById(`btn${role === 'customer' ? 'Cust' : 'Prov'}ModeEmail`);
+        const identInput = document.getElementById(`${prefix}LoginIdent`);
+        const passInput = document.getElementById(`${prefix}LoginPass`);
+
+        const isPassword = mode === 'password';
+        if (passFields) passFields.style.display = isPassword ? 'block' : 'none';
+        if (emailFields) emailFields.style.display = isPassword ? 'none' : 'block';
+
+        if (identInput) identInput.required = isPassword;
+        if (passInput) passInput.required = isPassword;
+
+        if (btnPass) {
+          btnPass.className = `btn btn-sm ${isPassword ? 'btn-primary' : 'btn-secondary'}`;
+          btnPass.style.background = isPassword ? '' : 'transparent';
+          btnPass.style.border = isPassword ? '' : 'none';
+        }
+        if (btnEmail) {
+          btnEmail.className = `btn btn-sm ${!isPassword ? 'btn-primary' : 'btn-secondary'}`;
+          btnEmail.style.background = !isPassword ? '' : 'transparent';
+          btnEmail.style.border = !isPassword ? '' : 'none';
+        }
+      }
+
+      async function handleDirectEmailLogin(role) {
+        const prefix = role === 'customer' ? 'cust' : 'prov';
+        const emailInput = document.getElementById(`${prefix}DirectEmailInput`);
+        const otpGroup = document.getElementById(`${prefix}EmailOtpGroup`);
+        const otpInput = document.getElementById(`${prefix}EmailOtpCode`);
+        const submitBtn = document.getElementById(`btn${role === 'customer' ? 'Cust' : 'Prov'}DirectEmailSubmit`);
+
+        const email = (emailInput ? emailInput.value : '').trim().toLowerCase();
+        if (!email || !email.includes('@')) {
+          window.FixNow.showToast('Please enter a valid registered email address.', 'warning');
+          return;
+        }
+
+        // Step A: If already verified after 1st login on this device, allow instant direct email login
+        const trusted = window.FixNowAuth.getTrustedEntry(email, role);
+        if (trusted) {
+          if (window.FixNowAPI && typeof window.FixNowAPI.directEmailLogin === 'function' && trusted.deviceToken) {
+            const apiDirect = await window.FixNowAPI.directEmailLogin(email, trusted.deviceToken, role);
+            if (apiDirect && apiDirect.success) {
+              window.FixNowAuth.syncRemoteUserSession(apiDirect.user, trusted.deviceToken);
+              window.FixNow.showToast(`Welcome back, ${apiDirect.user.fullName}! Logged in directly.`, 'success');
+              setTimeout(() => { window.location.href = apiDirect.redirectUrl; }, 450);
+              return;
+            }
+          }
+          const localDirect = window.FixNowAuth.directEmailLoginLocal(email, role);
+          if (localDirect.success) {
+            window.FixNow.showToast(`Welcome back, ${localDirect.user.fullName}! Logged in directly.`, 'success');
+            setTimeout(() => { window.location.href = localDirect.redirectUrl; }, 450);
+            return;
+          }
+        }
+
+        // Step B: On first device use / new device, send & verify real Email OTP
+        if (!emailOtpSentState[role]) {
+          if (submitBtn) submitBtn.textContent = '⏳ Sending Email Code...';
+          const sendRes = window.FixNowAPI ? await window.FixNowAPI.sendOtp(email, 'email', 'email_login', role) : { success: false, message: 'API unavailable.' };
+          if (submitBtn) submitBtn.textContent = 'Verify Email Code & Sign In →';
+
+          if (sendRes.success) {
+            emailOtpSentState[role] = true;
+            if (otpGroup) otpGroup.style.display = 'block';
+            if (otpInput) otpInput.focus();
+            window.FixNow.showToast(sendRes.message, 'success');
+          } else {
+            if (submitBtn) submitBtn.textContent = 'Continue Directly with Email →';
+            window.FixNow.showToast(sendRes.message || 'Could not send email code.', 'warning');
+          }
+        } else {
+          const otp = (otpInput ? otpInput.value : '').trim();
+          if (!otp || otp.length < 4) {
+            window.FixNow.showToast('Please enter the 6-digit verification code sent to your email.', 'warning');
+            return;
+          }
+          if (submitBtn) submitBtn.textContent = '⏳ Verifying...';
+          const verifyRes = await window.FixNowAPI.verifyOtpLogin(email, otp, role);
+          if (verifyRes.success) {
+            window.FixNowAuth.syncRemoteUserSession(verifyRes.user, verifyRes.deviceToken);
+            window.FixNow.showToast(`Email verified! Future logins on this device work directly with your email.`, 'success');
+            setTimeout(() => { window.location.href = verifyRes.redirectUrl; }, 500);
+          } else {
+            if (submitBtn) submitBtn.textContent = 'Verify Email Code & Sign In →';
+            window.FixNow.showToast(verifyRes.message || 'Invalid verification code.', 'warning');
+          }
+        }
+      }
+
+      function setForgotStatus(msg, type) {
+        const box = document.getElementById('forgotStatusBanner');
+        if (!box) return;
+        if (!msg) {
+          box.style.display = 'none';
+          return;
+        }
+        box.style.display = 'block';
+        box.textContent = msg;
+        if (type === 'success') {
+          box.style.background = '#f0fdf4';
+          box.style.border = '1px solid #86efac';
+          box.style.color = '#166534';
+        } else if (type === 'error') {
+          box.style.background = '#fef2f2';
+          box.style.border = '1px solid #fca5a5';
+          box.style.color = '#991b1b';
+        } else {
+          box.style.background = '#eff6ff';
+          box.style.border = '1px solid #93c5fd';
+          box.style.color = '#1e40af';
+        }
+      }
+
+      function openForgotPasswordModal(role) {
+        forgotRole = role || 'customer';
+        const modal = document.getElementById('forgotPasswordModal');
+        const label = document.getElementById('forgotRoleLabel');
+        const step2 = document.getElementById('forgotResetStep2');
+        const identEl = document.getElementById('forgotIdentInput');
+
+        if (label) label.textContent = forgotRole === 'provider' ? 'Service Provider Account Recovery' : 'Customer Account Recovery';
+        if (step2) step2.style.display = 'none';
+        setForgotStatus('', 'info');
+
+        // Pre-fill from active login field if typed
+        const loginInput = document.getElementById(forgotRole === 'provider' ? 'provLoginIdent' : 'custLoginIdent');
+        if (identEl && loginInput && loginInput.value.trim()) {
+          identEl.value = loginInput.value.trim();
+        }
+        setForgotChannel('email');
+        if (modal) modal.style.display = 'flex';
+      }
+
+      function closeForgotPasswordModal() {
+        const modal = document.getElementById('forgotPasswordModal');
+        if (modal) modal.style.display = 'none';
+      }
+
+      function setForgotChannel(channel) {
+        forgotChannel = channel === 'sms' ? 'sms' : 'email';
+        const btnEmail = document.getElementById('btnForgotChanEmail');
+        const btnSms = document.getElementById('btnForgotChanSms');
+        if (btnEmail) btnEmail.className = `btn btn-sm ${forgotChannel === 'email' ? 'btn-primary' : 'btn-secondary'}`;
+        if (btnSms) btnSms.className = `btn btn-sm ${forgotChannel === 'sms' ? 'btn-primary' : 'btn-secondary'}`;
+      }
+
+      async function sendForgotOtp() {
+        const ident = (document.getElementById('forgotIdentInput')?.value || '').trim();
+        const btn = document.getElementById('btnSendForgotOtp');
+        const step2 = document.getElementById('forgotResetStep2');
+
+        if (!ident) {
+          setForgotStatus('Please enter your registered email address or mobile number.', 'error');
+          return;
+        }
+
+        if (btn) {
+          btn.disabled = true;
+          btn.textContent = '⏳ Sending Verification Code...';
+        }
+        setForgotStatus('', 'info');
+
+        const res = window.FixNowAPI
+          ? await window.FixNowAPI.sendOtp(ident, forgotChannel, 'reset_password', forgotRole)
+          : { success: false, message: 'API bridge unavailable.' };
+
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = 'Send 6-Digit Verification Code';
+        }
+
+        if (res.success) {
+          setForgotStatus(res.message, 'success');
+          if (step2) step2.style.display = 'block';
+          const otpEl = document.getElementById('forgotOtpInput');
+          if (otpEl) otpEl.focus();
+        } else {
+          setForgotStatus(res.message || 'Unable to send OTP code.', 'error');
+        }
+      }
+
+      async function confirmForgotReset() {
+        const ident = (document.getElementById('forgotIdentInput')?.value || '').trim();
+        const otp = (document.getElementById('forgotOtpInput')?.value || '').trim();
+        const newPass = document.getElementById('forgotNewPass')?.value || '';
+        const newPassConf = document.getElementById('forgotNewPassConfirm')?.value || '';
+        const btn = document.getElementById('btnConfirmForgotReset');
+
+        if (!otp || otp.length < 4) {
+          setForgotStatus('Please enter the 6-digit verification code sent to you.', 'error');
+          return;
+        }
+
+        const policy = window.FixNowAuth.validatePassword(newPass, newPassConf);
+        if (!policy.isValid) {
+          setForgotStatus(policy.errors[0] || 'Password does not meet security policy requirements.', 'error');
+          return;
+        }
+
+        if (btn) {
+          btn.disabled = true;
+          btn.textContent = '⏳ Updating Password...';
+        }
+
+        const res = await window.FixNowAPI.resetPassword(ident, otp, newPass, newPassConf, forgotRole);
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = 'Verify OTP & Update Password';
+        }
+
+        if (res.success) {
+          window.FixNowAuth.resetLocalPassword(ident, newPass, newPassConf, forgotRole);
+          setForgotStatus(res.message || 'Password updated! You can now log in.', 'success');
+          window.FixNow.showToast('Password reset successfully!', 'success');
+          setTimeout(() => { closeForgotPasswordModal(); }, 1200);
+        } else {
+          setForgotStatus(res.message || 'Could not reset password.', 'error');
+        }
+      }
+
+      function clearSavedAccounts() {
+        if (window.FixNowAuth && typeof window.FixNowAuth.clearAllLocalAccounts === 'function') {
+          window.FixNowAuth.clearAllLocalAccounts();
+          renderTrustedEmails('customer');
+          renderTrustedEmails('provider');
+          window.FixNow.showToast('All saved accounts on this device were cleared. You can register fresh now!', 'success');
+        }
+      }
+
       function showRoleSelection() {
         roleSelectionView.style.display = 'block';
         customerAuthView.style.display = 'none';
@@ -612,19 +1050,21 @@
         if (window.FixNowAuthVoice) window.FixNowAuthVoice.onViewOrTabChange();
       }
 
-      function showCustomerView() {
+      function showCustomerView(initialTab) {
         roleSelectionView.style.display = 'none';
         customerAuthView.style.display = 'block';
         providerAuthView.style.display = 'none';
-        setCustomerTab('login');
+        setCustomerTab(initialTab === 'signup' ? 'signup' : 'login');
+        renderTrustedEmails('customer');
         if (window.FixNowAuthVoice) window.FixNowAuthVoice.onViewOrTabChange();
       }
 
-      function showProviderView() {
+      function showProviderView(initialTab) {
         roleSelectionView.style.display = 'none';
         customerAuthView.style.display = 'none';
         providerAuthView.style.display = 'block';
-        setProviderTab('login');
+        setProviderTab(initialTab === 'signup' ? 'signup' : 'login');
+        renderTrustedEmails('provider');
         if (window.FixNowAuthVoice) window.FixNowAuthVoice.onViewOrTabChange();
       }
 
@@ -634,6 +1074,7 @@
         document.getElementById('btnCustomerTabSignup').classList.toggle('active', !isLogin);
         document.getElementById('customerLoginForm').style.display = isLogin ? 'block' : 'none';
         document.getElementById('customerSignupForm').style.display = isLogin ? 'none' : 'block';
+        if (isLogin) renderTrustedEmails('customer');
         if (window.FixNowAuthVoice) window.FixNowAuthVoice.onViewOrTabChange();
       }
 
@@ -643,21 +1084,42 @@
         document.getElementById('btnProviderTabSignup').classList.toggle('active', !isLogin);
         document.getElementById('providerLoginForm').style.display = isLogin ? 'block' : 'none';
         document.getElementById('providerSignupForm').style.display = isLogin ? 'none' : 'block';
+        if (isLogin) renderTrustedEmails('provider');
         if (window.FixNowAuthVoice) window.FixNowAuthVoice.onViewOrTabChange();
       }
 
-
       // Event Listeners
-      document.getElementById('btnSelectCustomer').addEventListener('click', showCustomerView);
-      document.getElementById('btnSelectProvider').addEventListener('click', showProviderView);
+      document.getElementById('btnSelectCustomer').addEventListener('click', () => showCustomerView('login'));
+      document.getElementById('btnSelectProvider').addEventListener('click', () => showProviderView('login'));
 
-      // Customer Login submit
-      document.getElementById('customerLoginForm').addEventListener('submit', function (e) {
+      // Customer Login submit (Syncs backend device token + local session)
+      document.getElementById('customerLoginForm').addEventListener('submit', async function (e) {
         e.preventDefault();
         const ident = document.getElementById('custLoginIdent').value;
         const pass = document.getElementById('custLoginPass').value;
-        const res = window.FixNowAuth.login(ident, pass, 'customer');
+        const remember = document.getElementById('custRememberMe')?.checked !== false;
 
+        if (window.FixNowAPI && typeof window.FixNowAPI.login === 'function') {
+          const apiRes = await window.FixNowAPI.login(ident, pass, 'customer');
+          if (apiRes && apiRes.success) {
+            window.FixNowAuth.syncRemoteUserSession(apiRes.user, remember ? apiRes.deviceToken : null);
+            window.FixNow.showToast(`Welcome back, ${apiRes.user.fullName}!`, 'success');
+            setTimeout(() => { window.location.href = apiRes.redirectUrl; }, 500);
+            return;
+          } else if (apiRes && apiRes.success === false) {
+            // Check local fallback in case user registered offline
+            const localTry = window.FixNowAuth.login(ident, pass, 'customer');
+            if (localTry.success) {
+              window.FixNow.showToast(`Welcome back, ${localTry.user.fullName}!`, 'success');
+              setTimeout(() => { window.location.href = localTry.redirectUrl; }, 500);
+              return;
+            }
+            window.FixNow.showToast(apiRes.message || 'Invalid credentials.', 'warning');
+            return;
+          }
+        }
+
+        const res = window.FixNowAuth.login(ident, pass, 'customer');
         if (res.success) {
           window.FixNow.showToast(`Welcome back, ${res.user.fullName}!`, 'success');
           setTimeout(() => { window.location.href = res.redirectUrl; }, 500);
@@ -720,8 +1182,8 @@
         }
       });
 
-      // Customer Signup submit
-      document.getElementById('customerSignupForm').addEventListener('submit', function (e) {
+      // Customer Signup submit (awaits backend sync cleanly before redirect)
+      document.getElementById('customerSignupForm').addEventListener('submit', async function (e) {
         e.preventDefault();
         const name = document.getElementById('custSignupName').value.trim();
         const mobile = document.getElementById('custSignupMobile').value.trim();
@@ -737,7 +1199,6 @@
         const pass = document.getElementById('custSignupPass').value;
         const passConf = document.getElementById('custSignupPassConfirm').value;
 
-        // Enforce strict password policy
         const passCheck = window.FixNowAuth.validatePassword(pass, passConf);
         if (!passCheck.isValid) {
           window.FixNow.showToast(passCheck.errors[0] || 'Password does not meet the security policy requirements.', 'warning');
@@ -745,8 +1206,7 @@
         }
 
         const fullLoc = [address, area, city, pin].filter(Boolean).join(', ') || 'Customer Home Location';
-
-        const res = window.FixNowAuth.signup({
+        const payload = {
           fullName: name,
           mobile: mobile,
           email: email,
@@ -760,23 +1220,57 @@
           longitude: lng,
           password: pass,
           confirmPassword: passConf
-        }, 'customer');
+        };
 
+        if (window.FixNowAPI && typeof window.FixNowAPI.registerCustomer === 'function') {
+          const apiRes = await window.FixNowAPI.registerCustomer(payload);
+          if (apiRes && apiRes.success) {
+            window.FixNowAuth.syncRemoteUserSession(apiRes.user, apiRes.deviceToken);
+            window.FixNow.showToast('Customer account created successfully!', 'success');
+            setTimeout(() => { window.location.href = 'index.html'; }, 550);
+            return;
+          } else if (apiRes && apiRes.success === false) {
+            window.FixNow.showToast(apiRes.message || 'Registration failed.', 'warning');
+            return;
+          }
+        }
+
+        const res = window.FixNowAuth.signup(payload, 'customer');
         if (res.success) {
           window.FixNow.showToast('Customer account created successfully!', 'success');
-          setTimeout(() => { window.location.href = res.redirectUrl; }, 600);
+          setTimeout(() => { window.location.href = res.redirectUrl; }, 550);
         } else {
           window.FixNow.showToast(res.message, 'warning');
         }
       });
 
-      // Provider Login submit
-      document.getElementById('providerLoginForm').addEventListener('submit', function (e) {
+      // Provider Login submit (Syncs backend device token + local session)
+      document.getElementById('providerLoginForm').addEventListener('submit', async function (e) {
         e.preventDefault();
         const ident = document.getElementById('provLoginIdent').value;
         const pass = document.getElementById('provLoginPass').value;
-        const res = window.FixNowAuth.login(ident, pass, 'provider');
+        const remember = document.getElementById('provRememberMe')?.checked !== false;
 
+        if (window.FixNowAPI && typeof window.FixNowAPI.login === 'function') {
+          const apiRes = await window.FixNowAPI.login(ident, pass, 'provider');
+          if (apiRes && apiRes.success) {
+            window.FixNowAuth.syncRemoteUserSession(apiRes.user, remember ? apiRes.deviceToken : null);
+            window.FixNow.showToast(`Welcome to your portal, ${apiRes.user.fullName}!`, 'success');
+            setTimeout(() => { window.location.href = apiRes.redirectUrl; }, 500);
+            return;
+          } else if (apiRes && apiRes.success === false) {
+            const localTry = window.FixNowAuth.login(ident, pass, 'provider');
+            if (localTry.success) {
+              window.FixNow.showToast(`Welcome to your portal, ${localTry.user.fullName}!`, 'success');
+              setTimeout(() => { window.location.href = localTry.redirectUrl; }, 500);
+              return;
+            }
+            window.FixNow.showToast(apiRes.message || 'Invalid credentials.', 'warning');
+            return;
+          }
+        }
+
+        const res = window.FixNowAuth.login(ident, pass, 'provider');
         if (res.success) {
           window.FixNow.showToast(`Welcome to your portal, ${res.user.fullName}!`, 'success');
           setTimeout(() => { window.location.href = res.redirectUrl; }, 500);
@@ -785,8 +1279,8 @@
         }
       });
 
-      // Provider Signup submit
-      document.getElementById('providerSignupForm').addEventListener('submit', function (e) {
+      // Provider Signup submit (awaits backend sync cleanly before redirect)
+      document.getElementById('providerSignupForm').addEventListener('submit', async function (e) {
         e.preventDefault();
         const name = document.getElementById('provSignupName').value.trim();
         const mobile = document.getElementById('provSignupMobile').value.trim();
@@ -807,7 +1301,6 @@
         const pass = document.getElementById('provSignupPass').value;
         const passConf = document.getElementById('provSignupPassConfirm').value;
 
-        // Enforce strict password policy
         const passCheck = window.FixNowAuth.validatePassword(pass, passConf);
         if (!passCheck.isValid) {
           window.FixNow.showToast(passCheck.errors[0] || 'Password does not meet the security policy requirements.', 'warning');
@@ -815,8 +1308,7 @@
         }
 
         const loc = [address, area, city].filter(Boolean).join(', ') + (city ? ` (${radius} km radius)` : '');
-
-        const res = window.FixNowAuth.signup({
+        const payload = {
           fullName: name,
           mobile: mobile,
           email: email,
@@ -838,21 +1330,36 @@
           avatar: category === 'beautician'
             ? 'https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?w=200&h=200&fit=crop&crop=faces'
             : 'https://images.unsplash.com/photo-1540569014015-19a7be504e3a?w=200&h=200&fit=crop&crop=faces'
-        }, 'provider');
+        };
 
+        if (window.FixNowAPI && typeof window.FixNowAPI.registerProvider === 'function') {
+          const apiRes = await window.FixNowAPI.registerProvider(payload);
+          if (apiRes && apiRes.success) {
+            window.FixNowAuth.syncRemoteUserSession(apiRes.provider, apiRes.deviceToken);
+            window.FixNow.showToast('Service Provider account registered successfully!', 'success');
+            setTimeout(() => { window.location.href = 'provider-dashboard.html'; }, 550);
+            return;
+          } else if (apiRes && apiRes.success === false) {
+            window.FixNow.showToast(apiRes.message || 'Registration failed.', 'warning');
+            return;
+          }
+        }
+
+        const res = window.FixNowAuth.signup(payload, 'provider');
         if (res.success) {
           window.FixNow.showToast('Service Provider account registered successfully!', 'success');
-          setTimeout(() => { window.location.href = res.redirectUrl; }, 600);
+          setTimeout(() => { window.location.href = res.redirectUrl; }, 550);
         } else {
           window.FixNow.showToast(res.message, 'warning');
         }
       });
 
-      // Check URL parameters for direct role entry (e.g. auth.html?role=customer or auth.html?role=provider)
+      // Check URL parameters for direct role & action entry
       const urlParams = new URLSearchParams(window.location.search);
       const roleParam = urlParams.get('role');
-      if (roleParam === 'customer') showCustomerView();
-      else if (roleParam === 'provider') showProviderView();
+      const actionParam = urlParams.get('action');
+      if (roleParam === 'customer') showCustomerView(actionParam);
+      else if (roleParam === 'provider') showProviderView(actionParam);
 
       // Export UI methods
       window.FixNowAuthUI = {
@@ -860,7 +1367,15 @@
         showCustomerView: showCustomerView,
         showProviderView: showProviderView,
         setCustomerTab: setCustomerTab,
-        setProviderTab: setProviderTab
+        setProviderTab: setProviderTab,
+        setLoginMode: setLoginMode,
+        handleDirectEmailLogin: handleDirectEmailLogin,
+        openForgotPasswordModal: openForgotPasswordModal,
+        closeForgotPasswordModal: closeForgotPasswordModal,
+        setForgotChannel: setForgotChannel,
+        sendForgotOtp: sendForgotOtp,
+        confirmForgotReset: confirmForgotReset,
+        clearSavedAccounts: clearSavedAccounts
       };
     })();
 

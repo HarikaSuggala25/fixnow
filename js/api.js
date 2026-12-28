@@ -7,18 +7,34 @@
 (function () {
   'use strict';
 
-  const API_BASE = 'http://localhost:8000/api/v1';
+  const isHttpHosted = typeof window !== 'undefined' &&
+    window.location &&
+    (window.location.protocol === 'http:' || window.location.protocol === 'https:') &&
+    window.location.hostname !== '';
+
+  const originBase = (isHttpHosted && window.location.port !== '5500' && window.location.port !== '3000' && window.location.port !== '8080')
+    ? window.location.origin
+    : 'http://localhost:8000';
+
+  const API_BASE = `${originBase}/api/v1`;
+  const HEALTH_URL = `${originBase}/api/v1/health`;
   let isBackendOnline = false;
 
   // Probe backend status on startup
   async function checkBackendHealth() {
     try {
-      const res = await fetch('http://localhost:8000/', { method: 'GET', signal: AbortSignal.timeout(1200) });
+      const fetchOpts = { method: 'GET' };
+      if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
+        fetchOpts.signal = AbortSignal.timeout(4000);
+      }
+      const res = await fetch(HEALTH_URL, fetchOpts);
       if (res.ok) {
         const data = await res.json();
-        isBackendOnline = true;
-        console.log('⚡ FixNow Backend Connected:', data.database);
-        return true;
+        if (data && data.app && data.app.indexOf('FixNow') !== -1) {
+          isBackendOnline = true;
+          console.log('⚡ FixNow Backend Connected:', data.database);
+          return true;
+        }
       }
     } catch (e) {
       isBackendOnline = false;
@@ -57,7 +73,7 @@
           });
           const data = await res.json();
           if (res.ok && data.success) {
-            return { success: true, user: data.user };
+            return { success: true, user: data.user, deviceToken: data.deviceToken };
           } else {
             return { success: false, message: data.detail || 'Registration failed' };
           }
@@ -98,7 +114,7 @@
           });
           const data = await res.json();
           if (res.ok && data.success) {
-            return { success: true, provider: data.provider };
+            return { success: true, provider: data.provider, deviceToken: data.deviceToken };
           } else {
             return { success: false, message: data.detail || 'Registration failed' };
           }
@@ -126,12 +142,127 @@
           });
           const data = await res.json();
           if (res.ok && data.success) {
-            return { success: true, user: data.user, redirectUrl: data.redirectUrl };
+            return { success: true, user: data.user, deviceToken: data.deviceToken, redirectUrl: data.redirectUrl };
           } else {
             return { success: false, message: data.detail || 'Login failed.' };
           }
         } catch (e) {
           console.warn('Backend sync failed, falling back to local auth:', e);
+        }
+      }
+      return null;
+    },
+
+    /**
+     * Send Real Email or SMS OTP (Forgot Password or Direct Email Login)
+     */
+    sendOtp: async function (identifier, channel, purpose, role) {
+      if (await checkBackendHealth()) {
+        try {
+          const res = await fetch(`${API_BASE}/auth/otp/send`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              identifier: identifier,
+              channel: channel || 'email',
+              purpose: purpose || 'reset_password',
+              role: role || null
+            })
+          });
+          const data = await res.json();
+          if (res.ok && data.success) {
+            return { success: true, message: data.message, maskedTarget: data.maskedTarget };
+          }
+          return {
+            success: false,
+            status: res.status,
+            message: data.detail || 'Could not send verification code.'
+          };
+        } catch (e) {
+          return { success: false, message: 'Network error while reaching verification server.' };
+        }
+      }
+      return {
+        success: false,
+        offline: true,
+        message: 'Backend server is not connected. Start the FastAPI backend with SMTP/SMS credentials configured to send real OTP codes.'
+      };
+    },
+
+    /**
+     * Verify 6-digit Email OTP for Direct Login
+     */
+    verifyOtpLogin: async function (email, otp, role) {
+      if (await checkBackendHealth()) {
+        try {
+          const res = await fetch(`${API_BASE}/auth/otp/verify-login`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ email: email, otp: otp, role: role || null })
+          });
+          const data = await res.json();
+          if (res.ok && data.success) {
+            return { success: true, user: data.user, deviceToken: data.deviceToken, redirectUrl: data.redirectUrl };
+          }
+          return { success: false, message: data.detail || 'Invalid or expired verification code.' };
+        } catch (e) {
+          return { success: false, message: 'Network error verifying OTP.' };
+        }
+      }
+      return { success: false, offline: true, message: 'Verification server offline.' };
+    },
+
+    /**
+     * Verify OTP and Reset Password
+     */
+    resetPassword: async function (identifier, otp, newPassword, confirmPassword, role) {
+      if (await checkBackendHealth()) {
+        try {
+          const res = await fetch(`${API_BASE}/auth/password/reset`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              identifier: identifier,
+              otp: otp,
+              new_password: newPassword,
+              confirm_password: confirmPassword,
+              role: role || null
+            })
+          });
+          const data = await res.json();
+          if (res.ok && data.success) {
+            return { success: true, message: data.message };
+          }
+          return { success: false, message: data.detail || 'Password reset failed.' };
+        } catch (e) {
+          return { success: false, message: 'Network error resetting password.' };
+        }
+      }
+      return { success: false, offline: true, message: 'Verification server offline.' };
+    },
+
+    /**
+     * Direct Email Login after 1st Verified Login (Device Trust Token)
+     */
+    directEmailLogin: async function (email, deviceToken, role) {
+      if (await checkBackendHealth()) {
+        try {
+          const res = await fetch(`${API_BASE}/auth/direct-email-login`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              email: email,
+              device_token: deviceToken,
+              role: role || null
+            })
+          });
+          const data = await res.json();
+          if (res.ok && data.success) {
+            return { success: true, user: data.user, redirectUrl: data.redirectUrl };
+          }
+          return { success: false, message: data.detail || 'Direct email login requires verification.' };
+        } catch (e) {
+          console.warn('Direct email login backend check failed:', e);
         }
       }
       return null;

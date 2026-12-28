@@ -14,12 +14,20 @@ Production-ready backend microservice implementing:
 """
 
 import os
+import re
 import math
-from datetime import datetime
+import json
+import base64
+import secrets
+import smtplib
+import urllib.request
+import urllib.parse
+from email.message import EmailMessage
+from datetime import datetime, timedelta, timezone
 from typing import List, Optional, Dict, Any
 from fastapi import FastAPI, HTTPException, Query, status
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, EmailStr
 
 # Load environment variables if .env exists
 try:
@@ -70,6 +78,7 @@ try:
         db.household_appliances.create_index([("id", ASCENDING)], unique=True)
         db.notifications.create_index([("id", ASCENDING)], unique=True)
         db.chat_messages.create_index([("requestId", ASCENDING)])
+        db.otp_codes.create_index([("identifier", ASCENDING), ("purpose", ASCENDING)])
         
         print("[SUCCESS] Successfully connected to MongoDB. 2dsphere and unique indexes active.")
 except Exception as e:
@@ -82,7 +91,8 @@ MEMORY_DB: Dict[str, List[Dict[str, Any]]] = {
     "bookings": [],
     "household_appliances": [],
     "notifications": [],
-    "chat_messages": []
+    "chat_messages": [],
+    "otp_codes": []
 }
 
 # ---------------------------------------------------------------------------
@@ -124,6 +134,29 @@ class ProviderRegisterModel(BaseModel):
 class LoginModel(BaseModel):
     email_or_mobile: str
     password: str
+    role: Optional[str] = None
+
+class OtpSendModel(BaseModel):
+    identifier: str
+    channel: str = "email"  # email | sms
+    purpose: str = "reset_password"  # reset_password | email_login
+    role: Optional[str] = None
+
+class OtpLoginVerifyModel(BaseModel):
+    email: str
+    otp: str
+    role: Optional[str] = None
+
+class PasswordResetModel(BaseModel):
+    identifier: str
+    otp: str
+    new_password: str
+    confirm_password: str
+    role: Optional[str] = None
+
+class DirectEmailLoginModel(BaseModel):
+    email: str
+    device_token: str
     role: Optional[str] = None
 
 class BookingCreateModel(BaseModel):
@@ -218,8 +251,240 @@ def root():
     return health_check()
 
 # ---------------------------------------------------------------------------
-# 1. Authentication Endpoints
+# 1. Authentication, Real Email/SMS OTP & Direct Email Login Endpoints
 # ---------------------------------------------------------------------------
+
+def _sanitize_user_for_client(user_doc: Dict[str, Any]) -> Dict[str, Any]:
+    clean = dict(user_doc)
+    clean.pop("_id", None)
+    clean.pop("trustedTokens", None)
+    return clean
+
+def _validate_password_policy(password: str, confirm_password: str):
+    if len(password or "") < 8:
+        raise HTTPException(status_code=400, detail="Password must be at least 8 characters long.")
+    if not re.search(r"[A-Z]", password):
+        raise HTTPException(status_code=400, detail="Password must contain at least 1 uppercase letter (A-Z).")
+    if not re.search(r"[a-z]", password):
+        raise HTTPException(status_code=400, detail="Password must contain at least 1 lowercase letter (a-z).")
+    if not re.search(r"[0-9]", password):
+        raise HTTPException(status_code=400, detail="Password must contain at least 1 number (0-9).")
+    if not re.search(r"[!@#$%^&*()_+\-=\[\]{};':\"\\|,.<>\/?~`]", password):
+        raise HTTPException(status_code=400, detail="Password must contain at least 1 special character (@, #, $, etc.).")
+    if password != confirm_password:
+        raise HTTPException(status_code=400, detail="Confirm password must match password.")
+
+def _find_user(identifier: str, role: Optional[str] = None) -> Optional[Dict[str, Any]]:
+    clean_id = (identifier or "").strip().lower()
+    clean_mobile = "".join(filter(str.isdigit, clean_id))
+    if not clean_id:
+        return None
+
+    if db is not None:
+        or_clauses: List[Dict[str, Any]] = [{"email": clean_id}]
+        if clean_mobile:
+            or_clauses.append({"mobile": clean_mobile})
+        query: Dict[str, Any] = {"$or": or_clauses}
+        if role:
+            query["role"] = role
+        user = db.users.find_one(query)
+        if user:
+            user.pop("_id", None)
+        return user
+
+    for u in MEMORY_DB["users"]:
+        matches_ident = (u.get("email", "").lower() == clean_id) or (clean_mobile and u.get("mobile") == clean_mobile)
+        matches_role = (not role or u.get("role") == role)
+        if matches_ident and matches_role:
+            return u
+    return None
+
+def _issue_device_token(user_id: str) -> str:
+    token = secrets.token_urlsafe(32)
+    if db is not None:
+        existing = db.users.find_one({"id": user_id}) or {}
+        tokens = list(existing.get("trustedTokens") or [])
+        tokens.append(token)
+        db.users.update_one(
+            {"id": user_id},
+            {"$set": {"trustedTokens": tokens[-5:], "firstLoginCompleted": True}}
+        )
+    else:
+        for u in MEMORY_DB["users"]:
+            if u.get("id") == user_id:
+                tokens = list(u.get("trustedTokens") or [])
+                tokens.append(token)
+                u["trustedTokens"] = tokens[-5:]
+                u["firstLoginCompleted"] = True
+                break
+    return token
+
+def _mask_target(target: str, channel: str) -> str:
+    if channel == "email" and "@" in target:
+        local, dom = target.split("@", 1)
+        head = local[:2] if len(local) >= 2 else local[:1]
+        return f"{head}***@{dom}"
+    digits = "".join(filter(str.isdigit, target))
+    if len(digits) >= 4:
+        return f"******{digits[-4:]}"
+    return "***"
+
+def _send_email_otp(recipient_email: str, otp_code: str, purpose: str) -> Dict[str, Any]:
+    smtp_host = os.getenv("SMTP_HOST", "smtp.gmail.com").strip()
+    smtp_port = int(os.getenv("SMTP_PORT", "587"))
+    smtp_user = os.getenv("SMTP_USER", "").strip()
+    smtp_pass = os.getenv("SMTP_PASS", "").strip()
+    smtp_from = os.getenv("SMTP_FROM", smtp_user).strip() or smtp_user
+
+    if not smtp_user or not smtp_pass:
+        return {
+            "sent": False,
+            "configured": False,
+            "error": "Email OTP service is not configured on the server yet. Set SMTP_USER and SMTP_PASS (e.g., Gmail App Password) in environment variables."
+        }
+
+    subject = "FixNow Password Reset Verification Code" if purpose == "reset_password" else "FixNow Direct Email Login Code"
+    action_label = "reset your FixNow password" if purpose == "reset_password" else "sign in to your FixNow account"
+
+    msg = EmailMessage()
+    msg["Subject"] = subject
+    msg["From"] = smtp_from
+    msg["To"] = recipient_email
+    msg.set_content(
+        f"Hello,\n\nYour FixNow verification code to {action_label} is: {otp_code}\n\n"
+        f"This code expires in 10 minutes. Do not share it with anyone.\n\n- FixNow Team"
+    )
+    msg.add_alternative(
+        f"""
+        <div style="font-family: Arial, sans-serif; max-width: 480px; margin: 0 auto; padding: 20px; border: 1px solid #e2e8f0; border-radius: 12px;">
+          <h2 style="color: #1e40af; margin-top: 0;">FixNow Verification Code</h2>
+          <p style="color: #334155; font-size: 15px;">Use the 6-digit code below to {action_label}:</p>
+          <div style="background: #eff6ff; border: 1px dashed #2563eb; border-radius: 10px; padding: 16px; text-align: center; margin: 18px 0;">
+            <span style="font-size: 28px; font-weight: 700; letter-spacing: 6px; color: #0f172a;">{otp_code}</span>
+          </div>
+          <p style="color: #64748b; font-size: 13px;">This code is valid for 10 minutes. If you did not request this, you can safely ignore this email.</p>
+        </div>
+        """,
+        subtype="html"
+    )
+
+    try:
+        with smtplib.SMTP(smtp_host, smtp_port, timeout=12) as server:
+            server.ehlo()
+            server.starttls()
+            server.ehlo()
+            server.login(smtp_user, smtp_pass)
+            server.send_message(msg)
+        return {"sent": True, "configured": True}
+    except Exception as exc:
+        return {"sent": False, "configured": True, "error": f"SMTP email delivery failed: {exc}"}
+
+def _send_sms_otp(mobile_digits: str, otp_code: str, purpose: str) -> Dict[str, Any]:
+    fast2sms_key = os.getenv("FAST2SMS_API_KEY", "").strip()
+    twilio_sid = os.getenv("TWILIO_ACCOUNT_SID", "").strip()
+    twilio_token = os.getenv("TWILIO_AUTH_TOKEN", "").strip()
+    twilio_from = os.getenv("TWILIO_PHONE_NUMBER", "").strip()
+
+    action_text = "password reset" if purpose == "reset_password" else "login"
+    sms_body = f"Your FixNow {action_text} OTP code is {otp_code}. Valid for 10 minutes."
+
+    if fast2sms_key:
+        try:
+            payload = json.dumps({
+                "route": "q",
+                "message": sms_body,
+                "language": "english",
+                "flash": 0,
+                "numbers": mobile_digits[-10:]
+            }).encode("utf-8")
+            req = urllib.request.Request(
+                "https://www.fast2sms.com/dev/bulkV2",
+                data=payload,
+                headers={"authorization": fast2sms_key, "Content-Type": "application/json"},
+                method="POST"
+            )
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                if 200 <= resp.status < 300:
+                    return {"sent": True, "configured": True}
+            return {"sent": False, "configured": True, "error": "Fast2SMS gateway returned a non-2xx response."}
+        except Exception as exc:
+            return {"sent": False, "configured": True, "error": f"Fast2SMS delivery failed: {exc}"}
+
+    if twilio_sid and twilio_token and twilio_from:
+        try:
+            to_num = mobile_digits if mobile_digits.startswith("+") else (
+                f"+91{mobile_digits}" if len(mobile_digits) == 10 else f"+{mobile_digits}"
+            )
+            form_data = urllib.parse.urlencode({
+                "To": to_num,
+                "From": twilio_from,
+                "Body": sms_body
+            }).encode("utf-8")
+            auth_b64 = base64.b64encode(f"{twilio_sid}:{twilio_token}".encode("utf-8")).decode("ascii")
+            req = urllib.request.Request(
+                f"https://api.twilio.com/2010-04-01/Accounts/{twilio_sid}/Messages.json",
+                data=form_data,
+                headers={"Authorization": f"Basic {auth_b64}"},
+                method="POST"
+            )
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                if 200 <= resp.status < 300:
+                    return {"sent": True, "configured": True}
+            return {"sent": False, "configured": True, "error": "Twilio SMS gateway returned a non-2xx response."}
+        except Exception as exc:
+            return {"sent": False, "configured": True, "error": f"Twilio SMS delivery failed: {exc}"}
+
+    return {
+        "sent": False,
+        "configured": False,
+        "error": "SMS OTP service is not configured on the server yet. Set FAST2SMS_API_KEY or TWILIO_ACCOUNT_SID/TWILIO_AUTH_TOKEN/TWILIO_PHONE_NUMBER in server environment variables."
+    }
+
+def _save_otp_record(record: Dict[str, Any]):
+    if db is not None:
+        db.otp_codes.delete_many({
+            "userId": record["userId"],
+            "purpose": record["purpose"],
+            "used": False
+        })
+        db.otp_codes.insert_one(record)
+    else:
+        MEMORY_DB["otp_codes"] = [
+            o for o in MEMORY_DB["otp_codes"]
+            if not (o["userId"] == record["userId"] and o["purpose"] == record["purpose"] and not o.get("used"))
+        ]
+        MEMORY_DB["otp_codes"].append(record)
+
+def _verify_otp_record(user_id: str, purpose: str, otp_code: str) -> bool:
+    now_iso = datetime.now(timezone.utc).isoformat()
+    clean_otp = (otp_code or "").strip()
+
+    if db is not None:
+        rec = db.otp_codes.find_one({"userId": user_id, "purpose": purpose, "used": False})
+        if not rec:
+            raise HTTPException(status_code=400, detail="No active verification code found. Please request a new code.")
+        if rec.get("attempts", 0) >= 5:
+            raise HTTPException(status_code=429, detail="Too many wrong attempts. Please request a new code.")
+        if rec.get("expiresAt", "") < now_iso:
+            raise HTTPException(status_code=400, detail="Verification code expired. Please request a new code.")
+        if not secrets.compare_digest(str(rec.get("otp", "")), clean_otp):
+            db.otp_codes.update_one({"_id": rec["_id"]}, {"$inc": {"attempts": 1}})
+            raise HTTPException(status_code=400, detail="Incorrect verification code. Please check and try again.")
+        db.otp_codes.update_one({"_id": rec["_id"]}, {"$set": {"used": True}})
+        return True
+
+    rec = next((o for o in MEMORY_DB["otp_codes"] if o["userId"] == user_id and o["purpose"] == purpose and not o.get("used")), None)
+    if not rec:
+        raise HTTPException(status_code=400, detail="No active verification code found. Please request a new code.")
+    if rec.get("attempts", 0) >= 5:
+        raise HTTPException(status_code=429, detail="Too many wrong attempts. Please request a new code.")
+    if rec.get("expiresAt", "") < now_iso:
+        raise HTTPException(status_code=400, detail="Verification code expired. Please request a new code.")
+    if not secrets.compare_digest(str(rec.get("otp", "")), clean_otp):
+        rec["attempts"] = rec.get("attempts", 0) + 1
+        raise HTTPException(status_code=400, detail="Incorrect verification code. Please check and try again.")
+    rec["used"] = True
+    return True
 
 @app.post("/api/v1/auth/customer/register", status_code=status.HTTP_201_CREATED)
 def register_customer(payload: CustomerRegisterModel):
@@ -236,6 +501,8 @@ def register_customer(payload: CustomerRegisterModel):
         "location": payload.location or "",
         "latitude": payload.latitude,
         "longitude": payload.longitude,
+        "firstLoginCompleted": True,
+        "trustedTokens": [],
         "createdAt": datetime.now().isoformat()
     }
 
@@ -243,14 +510,14 @@ def register_customer(payload: CustomerRegisterModel):
         if db.users.find_one({"$or": [{"email": clean_email}, {"mobile": clean_mobile}]}):
             raise HTTPException(status_code=400, detail="An account with this email or mobile number already exists.")
         db.users.insert_one(new_user)
-        new_user.pop("_id", None)
     else:
         for u in MEMORY_DB["users"]:
             if u["email"] == clean_email or u["mobile"] == clean_mobile:
                 raise HTTPException(status_code=400, detail="An account with this email or mobile number already exists.")
         MEMORY_DB["users"].append(new_user)
 
-    return {"success": True, "user": new_user}
+    device_token = _issue_device_token(new_user["id"])
+    return {"success": True, "user": _sanitize_user_for_client(new_user), "deviceToken": device_token}
 
 @app.post("/api/v1/auth/provider/register", status_code=status.HTTP_201_CREATED)
 def register_provider(payload: ProviderRegisterModel):
@@ -287,6 +554,8 @@ def register_provider(payload: ProviderRegisterModel):
         "completedJobs": 0,
         "availability": "available",
         "workingHours": "8:00 AM - 7:00 PM",
+        "firstLoginCompleted": True,
+        "trustedTokens": [],
         "createdAt": datetime.now().isoformat()
     }
 
@@ -294,14 +563,14 @@ def register_provider(payload: ProviderRegisterModel):
         if db.users.find_one({"$or": [{"email": clean_email}, {"mobile": clean_mobile}]}):
             raise HTTPException(status_code=400, detail="An account with this email or mobile number already exists.")
         db.users.insert_one(new_provider)
-        new_provider.pop("_id", None)
     else:
         for u in MEMORY_DB["users"]:
             if u["email"] == clean_email or u["mobile"] == clean_mobile:
                 raise HTTPException(status_code=400, detail="An account with this email or mobile number already exists.")
         MEMORY_DB["users"].append(new_provider)
 
-    return {"success": True, "provider": new_provider}
+    device_token = _issue_device_token(provider_id)
+    return {"success": True, "provider": _sanitize_user_for_client(new_provider), "deviceToken": device_token}
 
 @app.post("/api/v1/auth/login")
 def login(payload: LoginModel):
@@ -320,8 +589,6 @@ def login(payload: LoginModel):
         if payload.role:
             query["role"] = payload.role
         user = db.users.find_one(query)
-        if user:
-            user.pop("_id", None)
     else:
         for u in MEMORY_DB["users"]:
             matches_ident = (u["email"].lower() == clean_id) or (clean_mobile and u["mobile"] == clean_mobile)
@@ -334,9 +601,110 @@ def login(payload: LoginModel):
     if not user:
         raise HTTPException(status_code=401, detail="Invalid email/mobile or password. Please try again.")
 
+    device_token = _issue_device_token(user["id"])
     return {
         "success": True,
-        "user": user,
+        "user": _sanitize_user_for_client(user),
+        "deviceToken": device_token,
+        "redirectUrl": "provider-dashboard.html" if user.get("role") == "provider" else "index.html"
+    }
+
+@app.post("/api/v1/auth/otp/send")
+def send_auth_otp(payload: OtpSendModel):
+    channel = (payload.channel or "email").strip().lower()
+    purpose = (payload.purpose or "reset_password").strip().lower()
+    if channel not in ("email", "sms"):
+        raise HTTPException(status_code=400, detail="Unsupported verification channel. Choose email or sms.")
+
+    user = _find_user(payload.identifier, payload.role)
+    if not user:
+        raise HTTPException(status_code=404, detail="No registered account found with this email or mobile number.")
+
+    otp_code = str(secrets.randbelow(900000) + 100000)
+    target = user.get("email", "") if channel == "email" else user.get("mobile", "")
+    if not target:
+        raise HTTPException(status_code=400, detail=f"No {channel} contact is registered on this account.")
+
+    delivery = _send_email_otp(target, otp_code, purpose) if channel == "email" else _send_sms_otp(target, otp_code, purpose)
+    if not delivery.get("sent"):
+        status_code = 503 if not delivery.get("configured") else 502
+        raise HTTPException(status_code=status_code, detail=delivery.get("error", "OTP delivery failed."))
+
+    expires_at = (datetime.now(timezone.utc) + timedelta(minutes=10)).isoformat()
+    _save_otp_record({
+        "userId": user["id"],
+        "identifier": target,
+        "channel": channel,
+        "purpose": purpose,
+        "otp": otp_code,
+        "attempts": 0,
+        "used": False,
+        "expiresAt": expires_at,
+        "createdAt": datetime.now(timezone.utc).isoformat()
+    })
+
+    masked = _mask_target(target, channel)
+    return {
+        "success": True,
+        "channel": channel,
+        "maskedTarget": masked,
+        "message": f"Verification code sent to {masked}. Check your {'email inbox' if channel == 'email' else 'SMS messages'}."
+    }
+
+@app.post("/api/v1/auth/otp/verify-login")
+def verify_otp_login(payload: OtpLoginVerifyModel):
+    user = _find_user(payload.email, payload.role)
+    if not user:
+        raise HTTPException(status_code=404, detail="No registered account found with this email.")
+
+    _verify_otp_record(user["id"], "email_login", payload.otp)
+    device_token = _issue_device_token(user["id"])
+    return {
+        "success": True,
+        "user": _sanitize_user_for_client(user),
+        "deviceToken": device_token,
+        "redirectUrl": "provider-dashboard.html" if user.get("role") == "provider" else "index.html"
+    }
+
+@app.post("/api/v1/auth/password/reset")
+def reset_password_with_otp(payload: PasswordResetModel):
+    _validate_password_policy(payload.new_password, payload.confirm_password)
+    user = _find_user(payload.identifier, payload.role)
+    if not user:
+        raise HTTPException(status_code=404, detail="No registered account found with this email or mobile number.")
+
+    _verify_otp_record(user["id"], "reset_password", payload.otp)
+
+    if db is not None:
+        db.users.update_one({"id": user["id"]}, {"$set": {"password": payload.new_password}})
+    else:
+        for u in MEMORY_DB["users"]:
+            if u.get("id") == user["id"]:
+                u["password"] = payload.new_password
+                break
+
+    return {
+        "success": True,
+        "message": "Password reset successfully! You can now log in with your new password."
+    }
+
+@app.post("/api/v1/auth/direct-email-login")
+def direct_email_login(payload: DirectEmailLoginModel):
+    user = _find_user(payload.email, payload.role)
+    if not user:
+        raise HTTPException(status_code=404, detail="No registered account found with this email.")
+
+    trusted_tokens = list(user.get("trustedTokens") or [])
+    matched = any(secrets.compare_digest(str(t), str(payload.device_token or "")) for t in trusted_tokens)
+    if not matched or not user.get("firstLoginCompleted"):
+        raise HTTPException(
+            status_code=401,
+            detail="First-time verification required on this device. Please sign in with Password or Email OTP."
+        )
+
+    return {
+        "success": True,
+        "user": _sanitize_user_for_client(user),
         "redirectUrl": "provider-dashboard.html" if user.get("role") == "provider" else "index.html"
     }
 
