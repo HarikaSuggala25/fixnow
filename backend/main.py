@@ -20,6 +20,7 @@ import json
 import base64
 import secrets
 import smtplib
+import urllib.error
 import urllib.request
 import urllib.parse
 from email.message import EmailMessage
@@ -60,6 +61,7 @@ DB_NAME = (os.getenv("DB_NAME") or "fixnow_db").strip()
 
 mongo_client = None
 db = None
+mongo_notice = None
 
 try:
     from pymongo import MongoClient, GEOSPHERE, ASCENDING
@@ -82,6 +84,7 @@ try:
         
         print("[SUCCESS] Successfully connected to MongoDB. 2dsphere and unique indexes active.")
 except Exception as e:
+    mongo_notice = type(e).__name__
     print(f"[INFO] MongoDB server notice: {e}. Active mode: High-availability in-memory document store.")
     db = None
 
@@ -230,12 +233,26 @@ def haversine_distance(lat1: float, lon1: float, lat2: float, lon2: float) -> fl
 
 @app.get("/api/v1/health")
 def health_check():
+    has_brevo = bool((os.getenv("BREVO_API_KEY") or "").strip())
+    has_resend = bool((os.getenv("RESEND_API_KEY") or "").strip())
+    has_smtp = bool((os.getenv("SMTP_USER") or os.getenv("SMPT_USER") or "").strip() and (os.getenv("SMTP_PASS") or os.getenv("SMPT_PASS") or "").strip())
+    has_fast2sms = bool((os.getenv("FAST2SMS_API_KEY") or "").strip())
+    has_twilio = bool((os.getenv("TWILIO_ACCOUNT_SID") or "").strip() and (os.getenv("TWILIO_AUTH_TOKEN") or "").strip())
+    has_mongo_env = bool((os.getenv("MONGODB_URI") or os.getenv("MONGODB_URL") or "").strip())
+
+    email_mode = "Brevo HTTPS API" if has_brevo else ("Resend HTTPS API" if has_resend else ("SMTP (Port 587/465)" if has_smtp else "Not configured"))
+    sms_mode = "Fast2SMS HTTPS API" if has_fast2sms else ("Twilio HTTPS API" if has_twilio else "Not configured")
+
     return {
         "app": "FixNow MongoDB Backend Service",
-        "version": "2.5.0",
+        "version": "2.5.1",
         "status": "online",
         "database": "MongoDB (Active Connection)" if db is not None else "In-Memory Resilient Store",
-        "databaseName": DB_NAME
+        "databaseName": DB_NAME,
+        "mongoEnvConfigured": has_mongo_env,
+        "mongoNotice": mongo_notice if db is None else None,
+        "emailTransport": email_mode,
+        "smsTransport": sms_mode
     }
 
 @app.get("/")
@@ -330,6 +347,82 @@ def _mask_target(target: str, channel: str) -> str:
     return "***"
 
 def _send_email_otp(recipient_email: str, otp_code: str, purpose: str) -> Dict[str, Any]:
+    subject = "FixNow Password Reset Verification Code" if purpose == "reset_password" else "FixNow Direct Email Login Code"
+    action_label = "reset your FixNow password" if purpose == "reset_password" else "sign in to your FixNow account"
+    text_body = (
+        f"Hello,\n\nYour FixNow verification code to {action_label} is: {otp_code}\n\n"
+        f"This code expires in 10 minutes. Do not share it with anyone.\n\n- FixNow Team"
+    )
+    html_body = f"""
+        <div style="font-family: Arial, sans-serif; max-width: 480px; margin: 0 auto; padding: 20px; border: 1px solid #e2e8f0; border-radius: 12px;">
+          <h2 style="color: #1e40af; margin-top: 0;">FixNow Verification Code</h2>
+          <p style="color: #334155; font-size: 15px;">Use the 6-digit code below to {action_label}:</p>
+          <div style="background: #eff6ff; border: 1px dashed #2563eb; border-radius: 10px; padding: 16px; text-align: center; margin: 18px 0;">
+            <span style="font-size: 28px; font-weight: 700; letter-spacing: 6px; color: #0f172a;">{otp_code}</span>
+          </div>
+          <p style="color: #64748b; font-size: 13px;">This code is valid for 10 minutes. If you did not request this, you can safely ignore this email.</p>
+        </div>
+    """
+
+    # 1. Brevo HTTPS REST API (Port 443 - works on Render Free Tier)
+    brevo_key = (os.getenv("BREVO_API_KEY") or "").strip()
+    if brevo_key:
+        sender_email = (os.getenv("BREVO_SENDER_EMAIL") or os.getenv("SMTP_USER") or os.getenv("SMPT_USER") or "").strip()
+        if not sender_email:
+            return {"sent": False, "configured": False, "error": "Set BREVO_SENDER_EMAIL (or SMTP_USER) to a verified sender email in Brevo."}
+        try:
+            payload = json.dumps({
+                "sender": {"name": "FixNow", "email": sender_email},
+                "to": [{"email": recipient_email}],
+                "subject": subject,
+                "htmlContent": html_body,
+                "textContent": text_body
+            }).encode("utf-8")
+            req = urllib.request.Request(
+                "https://api.brevo.com/v3/smtp/email",
+                data=payload,
+                headers={"accept": "application/json", "api-key": brevo_key, "content-type": "application/json"},
+                method="POST"
+            )
+            with urllib.request.urlopen(req, timeout=12) as resp:
+                if 200 <= resp.status < 300:
+                    return {"sent": True, "configured": True}
+            return {"sent": False, "configured": True, "error": "Brevo API returned a non-2xx status."}
+        except urllib.error.HTTPError as he:
+            err_detail = he.read().decode("utf-8", errors="ignore")
+            return {"sent": False, "configured": True, "error": f"Brevo HTTP {he.code}: {err_detail or he.reason}"}
+        except Exception as exc:
+            return {"sent": False, "configured": True, "error": f"Brevo email delivery failed: {exc}"}
+
+    # 2. Resend HTTPS REST API (Port 443 - works on Render Free Tier)
+    resend_key = (os.getenv("RESEND_API_KEY") or "").strip()
+    if resend_key:
+        resend_from = (os.getenv("RESEND_FROM") or os.getenv("SMTP_FROM") or os.getenv("SMPT_FROM") or "FixNow <onboarding@resend.dev>").strip()
+        try:
+            payload = json.dumps({
+                "from": resend_from,
+                "to": [recipient_email],
+                "subject": subject,
+                "html": html_body,
+                "text": text_body
+            }).encode("utf-8")
+            req = urllib.request.Request(
+                "https://api.resend.com/emails",
+                data=payload,
+                headers={"Authorization": f"Bearer {resend_key}", "Content-Type": "application/json"},
+                method="POST"
+            )
+            with urllib.request.urlopen(req, timeout=12) as resp:
+                if 200 <= resp.status < 300:
+                    return {"sent": True, "configured": True}
+            return {"sent": False, "configured": True, "error": "Resend API returned a non-2xx status."}
+        except urllib.error.HTTPError as he:
+            err_detail = he.read().decode("utf-8", errors="ignore")
+            return {"sent": False, "configured": True, "error": f"Resend HTTP {he.code}: {err_detail or he.reason}"}
+        except Exception as exc:
+            return {"sent": False, "configured": True, "error": f"Resend email delivery failed: {exc}"}
+
+    # 3. SMTP Fallback (Works locally or on paid Render plans; Render Free tier blocks ports 25/465/587)
     smtp_host = (os.getenv("SMTP_HOST") or os.getenv("SMPT_HOST") or "smtp.gmail.com").strip()
     smtp_port = int((os.getenv("SMTP_PORT") or os.getenv("SMPT_PORT") or "587").strip())
     smtp_user = (os.getenv("SMTP_USER") or os.getenv("SMPT_USER") or "").strip()
@@ -342,42 +435,30 @@ def _send_email_otp(recipient_email: str, otp_code: str, purpose: str) -> Dict[s
         return {
             "sent": False,
             "configured": False,
-            "error": "Email OTP service is not configured on the server yet. Set SMTP_USER and SMTP_PASS (e.g., Gmail App Password) in environment variables."
+            "error": "Email OTP service is not configured yet. Add BREVO_API_KEY (recommended on Render Free tier) or SMTP_USER/SMTP_PASS in environment variables."
         }
-
-    subject = "FixNow Password Reset Verification Code" if purpose == "reset_password" else "FixNow Direct Email Login Code"
-    action_label = "reset your FixNow password" if purpose == "reset_password" else "sign in to your FixNow account"
 
     msg = EmailMessage()
     msg["Subject"] = subject
     msg["From"] = smtp_from
     msg["To"] = recipient_email
-    msg.set_content(
-        f"Hello,\n\nYour FixNow verification code to {action_label} is: {otp_code}\n\n"
-        f"This code expires in 10 minutes. Do not share it with anyone.\n\n- FixNow Team"
-    )
-    msg.add_alternative(
-        f"""
-        <div style="font-family: Arial, sans-serif; max-width: 480px; margin: 0 auto; padding: 20px; border: 1px solid #e2e8f0; border-radius: 12px;">
-          <h2 style="color: #1e40af; margin-top: 0;">FixNow Verification Code</h2>
-          <p style="color: #334155; font-size: 15px;">Use the 6-digit code below to {action_label}:</p>
-          <div style="background: #eff6ff; border: 1px dashed #2563eb; border-radius: 10px; padding: 16px; text-align: center; margin: 18px 0;">
-            <span style="font-size: 28px; font-weight: 700; letter-spacing: 6px; color: #0f172a;">{otp_code}</span>
-          </div>
-          <p style="color: #64748b; font-size: 13px;">This code is valid for 10 minutes. If you did not request this, you can safely ignore this email.</p>
-        </div>
-        """,
-        subtype="html"
-    )
+    msg.set_content(text_body)
+    msg.add_alternative(html_body, subtype="html")
 
     try:
-        with smtplib.SMTP(smtp_host, smtp_port, timeout=12) as server:
+        with smtplib.SMTP(smtp_host, smtp_port, timeout=10) as server:
             server.ehlo()
             server.starttls()
             server.ehlo()
             server.login(smtp_user, smtp_pass)
             server.send_message(msg)
         return {"sent": True, "configured": True}
+    except (TimeoutError, OSError) as exc:
+        return {
+            "sent": False,
+            "configured": True,
+            "error": f"SMTP connection blocked/timed out ({exc}). Render Free instances block outbound SMTP ports 465/587 — set BREVO_API_KEY (free HTTPS email API) in Render Environment to send emails over port 443."
+        }
     except Exception as exc:
         return {"sent": False, "configured": True, "error": f"SMTP email delivery failed: {exc}"}
 
@@ -406,9 +487,23 @@ def _send_sms_otp(mobile_digits: str, otp_code: str, purpose: str) -> Dict[str, 
                 method="POST"
             )
             with urllib.request.urlopen(req, timeout=10) as resp:
-                if 200 <= resp.status < 300:
+                raw_resp = resp.read().decode("utf-8", errors="ignore")
+                try:
+                    parsed = json.loads(raw_resp)
+                except Exception:
+                    parsed = {}
+                if 200 <= resp.status < 300 and parsed.get("return") is not False:
                     return {"sent": True, "configured": True}
-            return {"sent": False, "configured": True, "error": "Fast2SMS gateway returned a non-2xx response."}
+                msg_detail = parsed.get("message") or raw_resp or "Fast2SMS rejected the SMS request."
+                return {"sent": False, "configured": True, "error": f"Fast2SMS rejected request: {msg_detail}"}
+        except urllib.error.HTTPError as he:
+            raw_err = he.read().decode("utf-8", errors="ignore")
+            try:
+                err_json = json.loads(raw_err)
+                err_msg = err_json.get("message") or raw_err
+            except Exception:
+                err_msg = raw_err or he.reason
+            return {"sent": False, "configured": True, "error": f"Fast2SMS HTTP {he.code}: {err_msg}"}
         except Exception as exc:
             return {"sent": False, "configured": True, "error": f"Fast2SMS delivery failed: {exc}"}
 
@@ -433,6 +528,9 @@ def _send_sms_otp(mobile_digits: str, otp_code: str, purpose: str) -> Dict[str, 
                 if 200 <= resp.status < 300:
                     return {"sent": True, "configured": True}
             return {"sent": False, "configured": True, "error": "Twilio SMS gateway returned a non-2xx response."}
+        except urllib.error.HTTPError as he:
+            raw_err = he.read().decode("utf-8", errors="ignore")
+            return {"sent": False, "configured": True, "error": f"Twilio HTTP {he.code}: {raw_err or he.reason}"}
         except Exception as exc:
             return {"sent": False, "configured": True, "error": f"Twilio SMS delivery failed: {exc}"}
 
