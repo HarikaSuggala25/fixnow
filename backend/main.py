@@ -55,8 +55,8 @@ app.add_middleware(
 # ---------------------------------------------------------------------------
 # MongoDB Configuration & Resilient Fallback
 # ---------------------------------------------------------------------------
-MONGODB_URI = os.getenv("MONGODB_URI", "mongodb://127.0.0.1:27017/fixnow_db")
-DB_NAME = os.getenv("DB_NAME", "fixnow_db")
+MONGODB_URI = (os.getenv("MONGODB_URI") or os.getenv("MONGODB_URL") or "mongodb://127.0.0.1:27017/fixnow_db").strip()
+DB_NAME = (os.getenv("DB_NAME") or "fixnow_db").strip()
 
 mongo_client = None
 db = None
@@ -64,7 +64,7 @@ db = None
 try:
     from pymongo import MongoClient, GEOSPHERE, ASCENDING
     if MONGODB_URI:
-        mongo_client = MongoClient(MONGODB_URI, serverSelectionTimeoutMS=2000)
+        mongo_client = MongoClient(MONGODB_URI, serverSelectionTimeoutMS=5000)
         mongo_client.admin.command('ping')
         db = mongo_client[DB_NAME]
         
@@ -330,11 +330,13 @@ def _mask_target(target: str, channel: str) -> str:
     return "***"
 
 def _send_email_otp(recipient_email: str, otp_code: str, purpose: str) -> Dict[str, Any]:
-    smtp_host = os.getenv("SMTP_HOST", "smtp.gmail.com").strip()
-    smtp_port = int(os.getenv("SMTP_PORT", "587"))
-    smtp_user = os.getenv("SMTP_USER", "").strip()
-    smtp_pass = os.getenv("SMTP_PASS", "").strip()
-    smtp_from = os.getenv("SMTP_FROM", smtp_user).strip() or smtp_user
+    smtp_host = (os.getenv("SMTP_HOST") or os.getenv("SMPT_HOST") or "smtp.gmail.com").strip()
+    smtp_port = int((os.getenv("SMTP_PORT") or os.getenv("SMPT_PORT") or "587").strip())
+    smtp_user = (os.getenv("SMTP_USER") or os.getenv("SMPT_USER") or "").strip()
+    smtp_pass = (os.getenv("SMTP_PASS") or os.getenv("SMPT_PASS") or "").strip()
+    if "gmail" in smtp_host.lower() and len(smtp_pass.replace(" ", "")) == 16:
+        smtp_pass = smtp_pass.replace(" ", "")
+    smtp_from = (os.getenv("SMTP_FROM") or os.getenv("SMPT_FROM") or smtp_user).strip() or smtp_user
 
     if not smtp_user or not smtp_pass:
         return {
