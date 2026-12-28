@@ -22,7 +22,7 @@
   const USERS_STORAGE_KEY = 'fixnow_users';
   const CURRENT_USER_KEY = 'fixnow_current_user';
   const TRUSTED_EMAILS_KEY = 'fixnow_trusted_emails';
-  const PURGE_MARKER_KEY = 'fixnow_accounts_purged_v2';
+  const PURGE_MARKER_KEY = 'fixnow_accounts_purged_v3';
 
   // Initialize user storage without fake/default accounts, and purge legacy saved accounts once
   function initDefaultAccounts() {
@@ -31,6 +31,7 @@
         localStorage.removeItem(USERS_STORAGE_KEY);
         localStorage.removeItem(CURRENT_USER_KEY);
         localStorage.removeItem(TRUSTED_EMAILS_KEY);
+        localStorage.removeItem('fixnow_accounts_purged_v2');
         localStorage.setItem(PURGE_MARKER_KEY, 'true');
       }
     } catch (e) {}

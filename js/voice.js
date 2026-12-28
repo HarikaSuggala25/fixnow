@@ -559,11 +559,11 @@
       if (currentUser && currentUser.role === 'customer') {
         sessionState.bookingDraft.customerName = currentUser.fullName;
         sessionState.bookingDraft.customerPhone = currentUser.mobile;
-        sessionState.bookingDraft.customerAddress = currentUser.location || currentUser.address || 'Rampur Area';
+        sessionState.bookingDraft.customerAddress = currentUser.location || currentUser.address || 'Local Service Area';
       } else {
-        sessionState.bookingDraft.customerName = sessionState.bookingDraft.customerName || 'Customer';
-        sessionState.bookingDraft.customerPhone = sessionState.bookingDraft.customerPhone || '9876543210';
-        sessionState.bookingDraft.customerAddress = sessionState.bookingDraft.customerAddress || 'Rampur Village Cluster';
+        sessionState.bookingDraft.customerName = sessionState.bookingDraft.customerName || 'Guest Customer';
+        sessionState.bookingDraft.customerPhone = sessionState.bookingDraft.customerPhone || '';
+        sessionState.bookingDraft.customerAddress = sessionState.bookingDraft.customerAddress || 'Current Service Area';
       }
 
       sessionState.bookingDraft.stage = 'confirming';
